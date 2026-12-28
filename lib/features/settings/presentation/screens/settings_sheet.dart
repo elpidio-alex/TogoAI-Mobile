@@ -497,8 +497,8 @@ class _SettingsSheetState extends ConsumerState<SettingsSheet> {
     if (ok != true || !mounted) return;
 
     try {
-      // Déclenche l'appel RPC Supabase sécurisé
-      await ref.read(authRepositoryProvider).softDeleteAccount(
+      // Suppression exécutée et revérifiée côté serveur
+      await ref.read(authRepositoryProvider).deleteAccount(
             password: passwordCtrl.text,
             confirmation: confirmCtrl.text.trim(),
           );

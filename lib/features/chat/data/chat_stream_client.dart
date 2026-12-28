@@ -85,11 +85,13 @@ class ChatStreamClient {
   /// - [mode] : Mode de réponse sélectionné ([ChatMode.rag] ou [ChatMode.realtime]).
   /// - [historique] : Contexte conversationnel sous forme de liste de couples rôle/contenu `[{ "role": "user", "content": "..." }]`.
   /// - [token] : Jeton d'authentification JWT Supabase optionnel.
+  /// - [langue] : Langue de la réponse (`fr`, `en` ou `ewe`).
   Stream<ChatStreamEvent> stream({
     required String question,
     required ChatMode mode,
     List<Map<String, String>> historique = const [],
     String? token,
+    String langue = 'fr',
   }) async* {
     final uri = Uri.parse('${AppConfig.resolvedBackendUrl}/chat/stream');
     final request = http.Request('POST', uri)
@@ -105,15 +107,14 @@ class ChatStreamClient {
         'question': question,
         'mode': mode.apiValue,
         'historique': historique,
+        'langue': langue,
       });
 
     // Envoi de la requête en mode streaming pour lire le corps de réponse au fil de l'eau
     final response = await _http.send(request);
     if (response.statusCode != 200) {
       final body = await response.stream.bytesToString();
-      yield ChatStreamError(
-        'HTTP ${response.statusCode}: ${body.isEmpty ? 'erreur réseau' : body}',
-      );
+      yield ChatStreamError(messageErreur(response.statusCode, body));
       return;
     }
 
@@ -148,6 +149,20 @@ class ChatStreamClient {
       final event = _parseSse(leftover);
       if (event != null) yield event;
     }
+  }
+
+  /// Extrait un message lisible d'une réponse d'erreur du backend.
+  static String messageErreur(int statusCode, String body) {
+    try {
+      final json = jsonDecode(body);
+      if (json is Map) {
+        final message = json['detail'] ?? json['error'];
+        if (message is String && message.isNotEmpty) return message;
+      }
+    } catch (_) {
+      // Corps non JSON (ex. page d'erreur de l'hébergeur) : message générique
+    }
+    return 'Erreur $statusCode. Veuillez réessayer.';
   }
 
   /// Analyse et désérialise un bloc textuel d'événement SSE.

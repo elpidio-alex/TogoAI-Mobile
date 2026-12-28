@@ -78,7 +78,8 @@ class ChatController extends StateNotifier<ChatViewState> {
   }
 
   /// Déclenche l'envoi d'un message utilisateur vers le backend d'IA.
-  Future<void> send(String text) => _send(text);
+  Future<void> send(String text, {required String langue}) =>
+      _send(text, langue);
 
   /// Traitement complet de la soumission d'une question.
   ///
@@ -87,7 +88,7 @@ class ChatController extends StateNotifier<ChatViewState> {
   /// 3. Initialisation de la conversation en base de données si premier échange.
   /// 4. Insertion optimiste dans l'UI du message utilisateur et de la bulle assistant en cours de streaming.
   /// 5. Ouverture du flux SSE et consommation incrémentale des fragments textuels et sources.
-  Future<void> _send(String text) async {
+  Future<void> _send(String text, String langue) async {
     final question = text.trim();
     if (question.isEmpty || state.sending) return;
 
@@ -148,6 +149,18 @@ class ChatController extends StateNotifier<ChatViewState> {
     var fullText = '';
     var collectedSources = <ChatSource>[];
 
+    // Au retour de veille, le jeton peut avoir expiré avant son renouvellement automatique
+    var token = session.accessToken;
+    if (session.isExpired) {
+      try {
+        final renouvelee =
+            await _ref.read(supabaseProvider).auth.refreshSession();
+        token = renouvelee.session?.accessToken ?? token;
+      } catch (_) {
+        // Le backend répondra par une erreur explicite si le jeton est refusé
+      }
+    }
+
     // Annulation préventive d'un flux antérieur toujours actif
     await _sub?.cancel();
     _sub = _client
@@ -155,7 +168,8 @@ class ChatController extends StateNotifier<ChatViewState> {
           question: question,
           mode: state.mode,
           historique: historique,
-          token: session.accessToken,
+          token: token,
+          langue: langue,
         )
         .listen(
       (event) {
@@ -196,7 +210,8 @@ class ChatController extends StateNotifier<ChatViewState> {
   }
 
   /// Relance l'inférence pour la question spécifiée par [userText].
-  Future<void> retry(String userText) => _send(userText);
+  Future<void> retry(String userText, {required String langue}) =>
+      _send(userText, langue);
 
   /// Met à jour localement le contenu et l'état du message assistant en cours d'affichage.
   void _patchAssistant(
@@ -236,12 +251,8 @@ class ChatController extends StateNotifier<ChatViewState> {
         mode: state.mode.apiValue,
       );
       await _repo.insertSources(saved.id, sources);
-      await _repo.touchConversation(
-        conversationId!,
-        titre: _repo.titreDepuisQuestion(
-          state.messages.firstWhere((m) => m.role == 'user').contenu,
-        ),
-      );
+      // Le titre est fixé à la création : le réécrire ici annulerait un renommage
+      await _repo.touchConversation(conversationId!);
       // Notifie les observateurs de la liste des conversations du changement de titre/horodatage
       _ref.invalidate(conversationsListProvider);
     } catch (_) {
@@ -399,7 +410,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   Future<void> _send(ChatController ctrl) async {
     final text = _input.text;
     _input.clear();
-    await ctrl.send(text);
+    await ctrl.send(text, langue: context.locale.languageCode);
     // Défilement automatique vers le nouveau message utilisateur
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scroll.hasClients) {
@@ -586,7 +597,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                           return _MessageBubble(
                             message: msg,
                             onRetry: prevUserQuestion != null && !chat.sending
-                                ? () => ctrl.retry(prevUserQuestion!)
+                                ? () => ctrl.retry(
+                                      prevUserQuestion!,
+                                      langue: context.locale.languageCode,
+                                    )
                                 : null,
                           );
                         },

@@ -72,10 +72,10 @@ class AppConfig {
 
   /// Drapeau déterminant si le jeton JWT Supabase doit être transmis en entête d'autorisation (`Authorization: Bearer <token>`).
   ///
-  /// Désactivé par défaut si le backend FastAPI gère le passthrough anonyme.
+  /// Activé par défaut : le backend refuse les appels anonymes.
   static const sendJwtToBackend = bool.fromEnvironment(
     'SEND_JWT_TO_BACKEND',
-    defaultValue: false,
+    defaultValue: true,
   );
 
   /// URL de redirection OAuth par défaut pour les applications mobiles natives (deep link).
@@ -97,6 +97,12 @@ class AppConfig {
     }
     return oauthRedirectUrl;
   }
+
+  /// URL de l'application web, qui expose l'API de suppression de compte.
+  static const webAppUrl = String.fromEnvironment(
+    'WEB_APP_URL',
+    defaultValue: 'https://app.togoai.site',
+  );
 
   /// Lien externe vers la page de présentation "À propos" de la plateforme TogoAI.
   static const aboutUrl = 'https://togoai.site/a-propos';

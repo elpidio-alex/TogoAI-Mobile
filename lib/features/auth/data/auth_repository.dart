@@ -4,12 +4,16 @@ Auteurs : Elpidio Alexis AMOUSSOU
           Eli Yannick HOVI
 Emails : amoussouelpidioalexis@gmail.com
          yannickeli2007@gmail.com
-But : Dépôt gérant les opérations d'authentification Supabase (email/mot de passe, Google OAuth, déconnexion), gestion du profil utilisateur et logique de suppression de compte (soft-delete).
+But : Dépôt gérant les opérations d'authentification Supabase (email/mot de passe, Google OAuth, déconnexion), gestion du profil utilisateur et suppression définitive du compte.
 */
 
-import 'package:supabase_flutter/supabase_flutter.dart';
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+import 'package:supabase_flutter/supabase_flutter.dart' hide AuthException;
 
 import '../../../core/config/app_config.dart';
+import '../../chat/data/chat_stream_client.dart';
 
 /// Exception métier levée lors d'anomalies de validation ou de flux d'authentification.
 class AuthException implements Exception {
@@ -180,14 +184,11 @@ class AuthRepository {
     }).eq('id', userId);
   }
 
-  /// Procède à la suppression logique (soft-delete) du compte utilisateur.
+  /// Supprime définitivement le compte et toutes ses données.
   ///
-  /// Exige une confirmation explicite textuelle (`confirmation == 'SUPPRIMER'`)
-  /// ainsi qu'une ré-authentification obligatoire pour prévenir toute suppression frauduleuse :
-  /// - Pour les comptes Google : vérifie que la dernière connexion date de moins de 5 minutes.
-  /// - Pour les comptes Email : re-vérifie le mot de passe actuel.
-  /// Marque ensuite la colonne `deleted_at` et déconnecte l'utilisateur.
-  Future<void> softDeleteAccount({
+  /// L'effacement nécessite des droits d'administration : il est exécuté par l'API de
+  /// l'application web, qui revérifie le mot de passe ou la fraîcheur de la connexion Google.
+  Future<void> deleteAccount({
     required String password,
     required String confirmation,
   }) async {
@@ -195,41 +196,27 @@ class AuthRepository {
       throw AuthException('confirmation_invalide');
     }
 
-    final user = _client.auth.currentUser;
-    if (user == null || user.email == null) {
+    final token = _client.auth.currentSession?.accessToken;
+    if (token == null) {
       throw AuthException('non_authentifie');
     }
 
-    final isGoogle = user.appMetadata['provider'] == 'google' ||
-        (user.identities?.any((i) => i.provider == 'google') ?? false);
+    final reponse = await http.post(
+      Uri.parse('${AppConfig.webAppUrl}/api/account/delete'),
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer $token',
+      },
+      body: jsonEncode({'password': password, 'confirmation': confirmation}),
+    );
 
-    if (isGoogle) {
-      // Exige une session Google récente (< 5 min)
-      final last = user.lastSignInAt != null
-          ? DateTime.tryParse(user.lastSignInAt!)
-          : null;
-      if (last == null ||
-          DateTime.now().toUtc().difference(last.toUtc()) >
-              const Duration(minutes: 5)) {
-        throw AuthException('reauth_google_requise');
-      }
-    } else {
-      // Re-vérification du mot de passe pour les comptes traditionnels
-      try {
-        await _client.auth.signInWithPassword(
-          email: user.email!,
-          password: password,
-        );
-      } catch (_) {
-        throw AuthException('mot_de_passe_incorrect');
-      }
+    if (reponse.statusCode != 200) {
+      throw AuthException(
+        ChatStreamClient.messageErreur(reponse.statusCode, reponse.body),
+      );
     }
 
-    // Horodatage de suppression douce (soft-delete)
-    await _client.from('users').update({
-      'deleted_at': DateTime.now().toUtc().toIso8601String(),
-    }).eq('id', user.id);
-
-    await _client.auth.signOut();
+    // Le compte n'existe plus côté serveur : seule la session locale reste à effacer
+    await _client.auth.signOut(scope: SignOutScope.local);
   }
 }
