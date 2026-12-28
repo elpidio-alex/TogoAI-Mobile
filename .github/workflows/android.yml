@@ -17,6 +17,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: 3.44.x
           cache: true
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos
@@ -34,6 +35,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: 3.44.x
           cache: true
 
       # Un tag de version sans clé de production échoue : on ne publie jamais un APK signé en debug.
